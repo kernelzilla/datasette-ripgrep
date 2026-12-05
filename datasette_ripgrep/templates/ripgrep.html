@@ -45,7 +45,7 @@ pre.gap {
         <input type="search" name="pattern" value="{{ pattern }}">
         <input type="submit" value="Search">
     </p>
-    <p><strong>Options:</strong> <label><input type="checkbox" name="literal"{% if literal %} checked={% endif %}> Literal search (not regex)</label> <label><input type="checkbox" name="ignore"{% if ignore %} checked={% endif %}> Ignore case</label></p>
+    <p><strong>Options:</strong> <label><input type="checkbox" name="literal"{% if literal %} checked={% endif %}> Literal search (not regex)</label> <label><input type="checkbox" name="ignore"{% if ignore %} checked={% endif %}> Ignore case</label>{% if rga_available %} <label><input type="checkbox" name="engine" value="rga"{% if engine == "rga" %} checked={% endif %}> Search inside documents, archives and media (rga)</label>{% endif %}</p>
     <p>
         <label><strong>File pattern</strong>: &nbsp;<input type="text" style="max-width: 20em" name="glob" value="{{ globs.0 }}"></label>
     </p>
@@ -71,8 +71,9 @@ pre.gap {
         <div style="overflow-x: auto">{% set ns.ended = false %}
     {% endif %}
     {% if result.type in ("match", "context") %}
-        <pre class="{% if result.type == "match" %}match{% endif %}{% if ns.prev_line and result.data.line_number - ns.prev_line > 1  %} gap{% endif %}"><a class="line-number" href="{{ urls.path("/-/ripgrep/view/" + url_quote(fix_path(result.data.path.text))) }}#L{{ result.data.line_number }}">{{ "%-4s" | format(result.data.line_number) }}</a><span>{{ result.data.lines.text }}</span></pre>
-    {% set ns.prev_line = result.data.line_number %}{% endif %}
+        {% set line_number = result.data.line_number %}
+        <pre class="{% if result.type == "match" %}match{% endif %}{% if ns.prev_line and line_number and line_number - ns.prev_line > 1  %} gap{% endif %}"><a class="line-number" href="{{ urls.path("/-/ripgrep/view/" + url_quote(fix_path(result.data.path.text))) }}{% if line_number %}#L{{ line_number }}{% endif %}">{% if line_number %}{{ "%-4s" | format(line_number) }}{% endif %}</a><span>{{ result.data.lines.text }}</span></pre>
+    {% if line_number %}{% set ns.prev_line = line_number %}{% endif %}{% endif %}
     {% if result.type == "end" %}{% set ns.ended = true %}    </div>{% endif %}
 {% endfor %}
 {% if not ns.ended %}        </div>{% endif %}

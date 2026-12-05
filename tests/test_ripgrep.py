@@ -3,6 +3,7 @@ import pytest
 import re
 import shutil
 import textwrap
+import zipfile
 
 
 @pytest.fixture(scope="session")
@@ -16,6 +17,9 @@ def src(tmp_path_factory):
     # This one is for testing class="gap"
     (src / "sub/three.txt").write_text("XXX\nYYY\nZZZ\nZZZ\nZZZ\nZZZ\nZZZ\nYYY")
     (src / "{{curlies}}.txt").write_text("File with curlies in the name -v")
+    # Zip archive with a text file inside - for rga adapter tests
+    with zipfile.ZipFile(src / "docs.zip", "w") as zf:
+        zf.writestr("inside/archive-doc.txt", "Content inside the archive")
     return src
 
 
@@ -207,7 +211,7 @@ async def test_view_file_with_curlies(datasette):
 async def test_menu_link(datasette):
     response = await datasette.client.get("/")
     assert response.status_code == 200
-    assert '<li><a href="/-/ripgrep">ripgrep search</a></li>' in response.text
+    assert menu_fragment() in response.text
 
 
 @pytest.mark.asyncio
@@ -275,8 +279,79 @@ async def test_configuration(configured):
     # And check the navigation menu
     response2 = await datasette.client.get("/")
     assert response2.status_code == 200
-    menu_fragment = '<li><a href="/-/ripgrep">ripgrep search</a></li>'
     if not configured:
-        assert menu_fragment not in response2.text
+        assert menu_fragment() not in response2.text
     else:
-        assert menu_fragment in response2.text
+        assert menu_fragment() in response2.text
+
+
+def menu_fragment():
+    return '<a href="/-/ripgrep" role="menuitem">ripgrep search</a>'
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not shutil.which("rga"), reason="rga executable not found")
+async def test_rga_search(datasette):
+    response = await datasette.client.get("/-/ripgrep?pattern=test&engine=rga")
+    assert response.status_code == 200
+    assert "<h3>one.txt</h3>" in response.text
+    assert "Is a.test file" in response.text
+    assert "<h3>sub/two.txt</h3>" in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not shutil.which("rga"), reason="rga executable not found")
+async def test_rga_search_inside_zip(datasette):
+    # The string "inside the archive" only exists inside docs.zip -
+    # rg cannot find it, rga can
+    response = await datasette.client.get("/-/ripgrep?pattern=archive&engine=rga")
+    assert response.status_code == 200
+    assert "<h3>docs.zip</h3>" in response.text
+    # rga prefixes match lines with the path inside the archive
+    assert "archive-doc.txt" in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not shutil.which("rga"), reason="rga executable not found")
+async def test_rga_engine_via_config(src):
+    datasette = Datasette(
+        [],
+        memory=True,
+        config={
+            "plugins": {
+                "datasette-ripgrep": {
+                    "path": str(src),
+                    "engine": "rga",
+                }
+            }
+        },
+    )
+    response = await datasette.client.get("/-/ripgrep?pattern=archive")
+    assert response.status_code == 200
+    assert "<h3>docs.zip</h3>" in response.text
+
+
+@pytest.mark.asyncio
+async def test_engine_invalid(datasette):
+    response = await datasette.client.get("/-/ripgrep?pattern=x&engine=nope")
+    assert response.status_code == 400
+    assert "Unknown engine" in response.text
+
+
+@pytest.mark.asyncio
+async def test_engine_not_installed(datasette):
+    # rg is skipped by tests if not installed, but this view should
+    # still validate that the binary exists for the default engine
+    if shutil.which("rg"):
+        pytest.skip("rg is installed")
+    response = await datasette.client.get("/-/ripgrep?pattern=x")
+    assert response.status_code == 500
+    assert "executable is not installed" in response.text
+
+
+@pytest.mark.asyncio
+async def test_view_binary_file(datasette):
+    response = await datasette.client.get("/-/ripgrep/view/docs.zip")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/zip")
+    assert b"PK\x03\x04" in response.content

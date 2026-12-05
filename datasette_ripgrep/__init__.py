@@ -2,8 +2,14 @@ from datasette import hookimpl
 from datasette.utils.asgi import Response, Forbidden
 import asyncio
 import json
+import mimetypes
 from pathlib import Path
+import shutil
 import urllib
+
+# Search engines that may be selected through configuration or the
+# "engine" query string argument. Each maps to a binary that is executed.
+ENGINES = ("rg", "rga")
 
 
 async def run_ripgrep(
@@ -15,8 +21,14 @@ async def run_ripgrep(
     ignore=False,
     literal=False,
     context=2,
+    engine="rg",
+    rga_accurate=False,
 ):
+    if engine not in ENGINES:
+        raise ValueError("Unknown engine: {}".format(engine))
     args = ["-e", pattern, path, "--json"]
+    if engine == "rga" and rga_accurate:
+        args.append("--rga-accurate")
     if context:
         args.extend(["-C", str(context)])
     if ignore:
@@ -27,7 +39,7 @@ async def run_ripgrep(
         for glob in globs:
             args.extend(["--glob", glob])
     proc = await asyncio.create_subprocess_exec(
-        "rg",
+        engine,
         *args,
         stdout=asyncio.subprocess.PIPE,
         stdin=asyncio.subprocess.PIPE,
@@ -87,6 +99,22 @@ async def ripgrep(request, datasette):
     if not path:
         return Response.html("The path plugin configuration is required.", status=500)
 
+    engine = request.args.get("engine") or config.get("engine") or "rg"
+    if engine not in ENGINES:
+        return Response.html(
+            "Unknown engine: {}. Expected one of: {}".format(
+                engine, ", ".join(ENGINES)
+            ),
+            status=400,
+        )
+    if not shutil.which(engine):
+        return Response.html(
+            "The '{}' executable is not installed or is not on the PATH.".format(
+                engine
+            ),
+            status=500,
+        )
+
     results = []
     time_limit_hit = False
     if pattern:
@@ -98,6 +126,8 @@ async def ripgrep(request, datasette):
             max_lines=max_lines,
             ignore=ignore,
             literal=literal,
+            engine=engine,
+            rga_accurate=config.get("rga_accurate") or False,
         )
 
     def fix_path(path_):
@@ -109,7 +139,8 @@ async def ripgrep(request, datasette):
                 max(
                     result["data"]["line_number"]
                     for result in results
-                    if "line_number" in result["data"]
+                    # rga emits "line_number": null - only count real numbers
+                    if result["data"].get("line_number")
                 )
             )
         )
@@ -129,6 +160,8 @@ async def ripgrep(request, datasette):
                 "literal": literal,
                 "ignore": ignore,
                 "globs": globs,
+                "engine": engine,
+                "rga_available": shutil.which("rga") is not None,
                 "widest_line_number": widest_line_number,
             },
             request=request,
@@ -143,14 +176,23 @@ async def view_file(request, datasette):
     path = config.get("path")
     if not path:
         return Response.html("The path plugin configuration is required.", status=500)
-    filepath = Path(path) / subpath
-    filepath = filepath.resolve()
+    root = Path(path).resolve()
+    filepath = (root / subpath).resolve()
     # Make absolutely sure it's still inside the root
-    if not str(filepath).startswith(str(path)):
+    if not filepath.is_relative_to(root):
         return Response.html("File must be inside path directory", status=403)
     if not filepath.exists():
         return Response.text("File not found: {}".format(subpath), status=404)
-    lines = filepath.read_text().split("\n")
+    try:
+        content = filepath.read_text()
+    except UnicodeDecodeError:
+        # Binary file (PDF, Office document, archive ...) - serve it raw
+        # so it can be viewed or downloaded instead of crashing
+        content_type = (
+            mimetypes.guess_type(str(filepath))[0] or "application/octet-stream"
+        )
+        return Response(filepath.read_bytes(), content_type=content_type)
+    lines = content.split("\n")
     widest_line_number = len(str(len(lines) + 1))
     return Response.html(
         await datasette.render_template(
