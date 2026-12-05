@@ -5,6 +5,10 @@ on: [push, pull_request]
 permissions:
   contents: read
 
+env:
+  RGA_VERSION: "0.10.10"
+  RGA_SHA256: "a969c25b182ac84aa672518313b5f741091decf7d93d03a020bcfe517b9ff4e8"
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -12,13 +16,27 @@ jobs:
       matrix:
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v6
+      uses: actions/setup-python@v7
       with:
         python-version: ${{ matrix.python-version }}
         cache: pip
-        cache-dependency-path: setup.py
+        cache-dependency-path: pyproject.toml
+    - name: Install ripgrep and ripgrep-all
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y ripgrep poppler-utils unzip
+        curl -sSL -o /tmp/rga.tar.gz \
+          "https://github.com/phiresky/ripgrep-all/releases/download/v${RGA_VERSION}/ripgrep_all-v${RGA_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+        echo "${RGA_SHA256}  /tmp/rga.tar.gz" | sha256sum -c -
+        tar -xzf /tmp/rga.tar.gz -C /tmp
+        sudo install -m 0755 \
+          "/tmp/ripgrep_all-v${RGA_VERSION}-x86_64-unknown-linux-musl/rga" \
+          "/tmp/ripgrep_all-v${RGA_VERSION}-x86_64-unknown-linux-musl/rga-preproc" \
+          /usr/local/bin/
     - name: Install dependencies
       run: |
         pip install '.[test]'
