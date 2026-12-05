@@ -5,7 +5,7 @@
 [![Tests](https://github.com/simonw/datasette-ripgrep/workflows/Test/badge.svg)](https://github.com/simonw/datasette-ripgrep/actions?query=workflow%3ATest)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/simonw/datasette-ripgrep/blob/main/LICENSE)
 
-Web interface for searching your code using [ripgrep](https://github.com/BurntSushi/ripgrep), built as a [Datasette](https://datasette.io/) plugin
+Web interface for searching your code using [ripgrep](https://github.com/BurntSushi/ripgrep) — or [ripgrep-all](https://github.com/phiresky/ripgrep-all), which also searches inside PDFs, Office documents, e-books and archives — built as a [Datasette](https://datasette.io/) plugin
 
 For background on this project see [datasette-ripgrep: deploy a regular expression search engine for your source code](https://simonwillison.net/2020/Nov/28/datasette-ripgrep/).
 
@@ -29,6 +29,8 @@ Install this plugin in the same environment as Datasette.
 
 The `rg` executable needs to be [installed](https://github.com/BurntSushi/ripgrep/blob/master/README.md#installation) such that it can be run by this tool.
 
+Optionally also install [ripgrep-all](https://github.com/phiresky/ripgrep-all) (`rga`, plus `rga-preproc` which it shells out to) to enable searching inside PDFs, Office documents, e-books and archives. rga needs external helper tools for some adapters: `pdftotext` (poppler-utils) for PDFs, `pandoc` for Office documents and e-books, and `unzip`/`tar` for archives.
+
 ## Usage
 
 This plugin requires configuration: it needs to a `path` setting so that it knows where to run searches.
@@ -49,6 +51,43 @@ The `"path"` configuration is required. Optional extra configuration options are
 
 - `time_limit` - floating point number. The `rg` process will be terminated if it takes longer than this limit. The default is one second, `1.0`.
 - `max_lines` - integer. The `rg` process will be terminated if it returns more than this number of lines. The default is `2000`.
+- `engine` - `"rg"` (the default) or `"rga"`. Use `"rga"` to search inside binary documents and archives in addition to plain text files. Individual searches can also select the engine with the `?engine=rga` query string argument, or with the "Search inside documents" checkbox shown when `rga` is installed.
+- `rga_accurate` - boolean, default `false`. Pass `--rga-accurate` to `rga`, which detects file types by their magic bytes instead of by extension. Slower, but finds content in files with missing or misleading extensions.
+
+Notes on rga results:
+
+- ripgrep-all does not report line numbers (preprocessed content is virtual), so rga matches link to the containing file rather than a line anchor.
+- Matches inside archives prefix the line with the path inside the archive, for example `inner.txt: matched text`.
+- rga needs a writable cache directory — set `XDG_CACHE_DIR` if `HOME` is not writable.
+
+## Running in Docker
+
+A hardened container image is provided. It runs Datasette as an unprivileged
+user, has the [DevSec OS hardening baseline](https://dev-sec.io/) applied at
+build time, and ships `rg`, `rga`, poppler-utils, pandoc and archive tools.
+
+Build and scan it:
+
+    docker build -t datasette-ripgrep .
+    trivy image --severity CRITICAL --ignore-unfixed --exit-code 1 datasette-ripgrep
+
+Run it read-only and rootless, with the directory to search mounted at `/data`:
+
+    docker run --rm -p 8001:8001 \
+      --read-only --tmpfs /tmp:exec \
+      --tmpfs /home/datasette/.cache:rw,mode=1777 \
+      --cap-drop ALL --security-opt no-new-privileges \
+      -v /path/to/your/files:/data:ro \
+      datasette-ripgrep
+
+The default configuration (`deploy/datasette.yaml`) searches `/data` with
+`engine: rga` and a 10 second time limit. Mount your own config over
+`/config/datasette.yaml` to change that. The tmpfs for
+`/home/datasette/.cache` is where rga keeps its config and extracted-text
+cache; `mode=1777` is needed because Docker tmpfs mounts are root-owned.
+
+The image intentionally has no `pip`, `apt` lists or Ansible inside — create
+a derived image to add packages. See `AGENTS.md` for more details.
 
 ## Development
 
