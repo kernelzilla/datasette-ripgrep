@@ -1,0 +1,11 @@
+# Example Datasette configuration for the container image.
+# Mount your own file at /config/datasette.yaml, or mount the directory
+# you want to search at /data.
+plugins:
+  datasette-ripgrep:
+    path: /data
+    time_limit: 10.0
+    max_lines: 2000
+    # Use "rga" to also search inside PDFs, Office documents,
+    # e-books and archives. Use "rg" for plain-text search only.
+    engine: rga

@@ -1,0 +1,38 @@
+---
+# DevSec OS hardening baseline, applied inside the container image build.
+#
+# Runs against the build-time root filesystem with connection=local.
+# Kernel-level and mount-level modules are disabled because /proc/sys is
+# read-only and mounts cannot be changed during `docker build`; everything
+# that is meaningful for a container filesystem (PAM, login.defs, umask,
+# file permissions, SUID/SGID removal, rhosts/securetty, package
+# removal, modprobe blacklists, apt hardening) is applied for real.
+- name: Apply DevSec Linux baseline inside the container
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    # --- modules that cannot work inside a container build -----------
+    os_sysctl_enabled: false          # /proc/sys is read-only at build time
+    os_auditd_enabled: false          # no auditd daemon in a container
+    os_selinux_enabled: false         # no SELinux LSM inside the container
+    os_mnt_dev_enabled: false         # cannot remount /dev during build
+    os_mnt_dev_shm_enabled: false     # cannot remount /dev/shm during build
+    os_mnt_run_enabled: false         # cannot remount /run during build
+    hidepid_option: 0                 # cannot remount /proc during build;
+                                      # the kernel mounts a fresh /proc at
+                                      # container start anyway
+    # Debian slim does not ship libpam-passwdqc; keep PAM hardening on
+    # but skip the passwdqc-specific module
+    os_auth_pam_passwdqc_enable: false
+    # --- extra lockdown beyond the defaults ---------------------------
+    # Remove SUID/SGID bits not on the known whitelist
+    os_security_suid_sgid_enforce: true
+    os_security_suid_sgid_remove_from_unknown: true
+    # Do not break the unprivileged runtime user created by the Dockerfile
+    os_ignore_users:
+      - datasette
+    os_users_without_password_ageing:
+      - datasette
+  roles:
+    - role: devsec.hardening.os_hardening
