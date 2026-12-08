@@ -64,7 +64,7 @@ Notes on rga results:
 
 A hardened container image is provided. It runs Datasette as an unprivileged
 user, has the [DevSec OS hardening baseline](https://dev-sec.io/) applied at
-build time, and ships `rg`, `rga`, poppler-utils, pandoc and archive tools.
+build time, and ships `rg`, `rga`, poppler-utils and pandoc.
 
 Build and scan it:
 
@@ -85,6 +85,20 @@ The default configuration (`deploy/datasette.yaml`) searches `/data` with
 `/config/datasette.yaml` to change that. The tmpfs for
 `/home/datasette/.cache` is where rga keeps its config and extracted-text
 cache; `mode=1777` is needed because Docker tmpfs mounts are root-owned.
+
+A Docker Compose file applying the same hardened settings is included:
+
+    docker compose up --build
+
+By default it searches an empty `./data` directory and publishes the web
+interface on localhost port 8001. Set the search root, config file, bind
+address or port with environment variables:
+
+    DATASETTE_RIPGREP_DATA=/path/to/your/files \
+    DATASETTE_RIPGREP_CONFIG=/path/to/datasette.yaml \
+    DATASETTE_RIPGREP_BIND=0.0.0.0 \
+    DATASETTE_RIPGREP_PORT=8001 \
+    docker compose up --build
 
 The image intentionally has no `pip`, `apt` lists or Ansible inside — create
 a derived image to add packages. See `AGENTS.md` for more details.

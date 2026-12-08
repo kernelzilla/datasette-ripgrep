@@ -14,6 +14,7 @@ extends search coverage into PDFs, Office documents, e-books and archives.
 - `tests/test_ripgrep.py` — pytest-asyncio suite; needs `rg` on `PATH`
   (skipped otherwise) and `rga` on `PATH` for the rga tests.
 - `Dockerfile` — hardened, rootless container image (see below).
+- `compose.yaml` — Docker Compose wrapper for the same hardened runtime.
 - `deploy/ansible/` — DevSec hardening playbook run inside the image build.
 - `deploy/datasette.yaml` — default container configuration.
 
@@ -41,7 +42,10 @@ it on `PATH`) is required for the rga tests — both are skipped when missing.
   tolerate missing line numbers; matches inside archives also prefix
   `lines.text` with the inner path, e.g. `inner.txt: match text`.
 - `rga` requires a writable cache (it writes a config file and a cache DB
-  under `XDG_CONFIG_HOME`/`XDG_CACHE_DIR`).
+  under `XDG_CONFIG_HOME`/`XDG_CACHE_DIR`). Its zip, tar and decompression
+  adapters are implemented internally in Rust — do not re-add `unzip` or
+  `xz-utils` for them. The external helpers are `pdftotext`, `pandoc` and,
+  for `--rga-accurate`, `file`.
 - `view_file` resolves paths and enforces `is_relative_to` the configured
   root — keep any new file-serving code behind that check. Binary files are
   served with a detected content type instead of being decoded as UTF-8.
@@ -69,8 +73,12 @@ docker run --rm -p 8001:8001 \
 - `deploy/ansible/harden.yml` applies `devsec.hardening.os_hardening` inside
   the build. Modules that cannot work during `docker build` (sysctl, auditd,
   mounts, /proc hidepid) are disabled via role variables — keep them disabled.
-- ansible, python3-apt, pip and ensurepip are removed from the final image on
-  purpose. Rebuild a derived image to add packages.
+  Ansible runs in a temporary venv on Debian's system Python because only that
+  Python can use the `python3-apt` bindings; the runtime Python is newer.
+- ansible, python3-apt, python3-venv, kmod, pip and ensurepip are removed from
+  the final image on purpose. Rebuild a derived image to add packages.
+  `gpg-from-sq` is intentionally preferred over the full classic GnuPG suite
+  to satisfy poppler's libgpgme dependency with less attack surface.
 - Pin and checksum (`RGA_VERSION`/`RGA_SHA256`) are duplicated in the
   Dockerfile and the test/publish workflows — update all three together.
 

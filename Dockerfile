@@ -17,7 +17,10 @@
 #           -v /path/to/code:/data:ro \
 #           datasette-ripgrep
 
-ARG PYTHON_VERSION=3.13
+ARG PYTHON_VERSION=3.15
+ARG PIP_VERSION=26.3
+ARG SETUPTOOLS_VERSION=84.2.1
+ARG ANSIBLE_CORE_VERSION=2.22.1
 ARG RGA_VERSION=0.10.10
 ARG RGA_SHA256=a969c25b182ac84aa672518313b5f741091decf7d93d03a020bcfe517b9ff4e8
 
@@ -42,6 +45,10 @@ RUN tar -xzf /tmp/rga.tar.gz -C /tmp \
 # Stage 2: runtime image
 # ---------------------------------------------------------------------------
 FROM python:${PYTHON_VERSION}-slim-trixie
+ARG PYTHON_VERSION
+ARG PIP_VERSION
+ARG SETUPTOOLS_VERSION
+ARG ANSIBLE_CORE_VERSION
 ARG RGA_VERSION
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -54,21 +61,23 @@ ENV DEBIAN_FRONTEND=noninteractive \
 #   ripgrep        - the rg binary rga delegates to
 #   poppler-utils  - pdftotext, used by the rga poppler adapter (PDFs)
 #   pandoc         - used by the rga pandoc adapter (docx/odt/epub/html)
-#   unzip, xz-utils, gzip, bzip2, tar - archive adapters
 #   file           - mime detection for --rga-accurate
 RUN apt-get update \
  && apt-get upgrade -y --no-install-recommends \
  && apt-get install -y --no-install-recommends \
       ripgrep \
+ # poppler's libgpgme dependency otherwise pulls in the full classic GnuPG
+ # suite; gpg-from-sq satisfies it with the smaller Sequoia implementation
+      gpg-from-sq \
       poppler-utils \
       pandoc \
-      unzip \
-      xz-utils \
       file \
       ca-certificates \
  # python3-apt lets Ansible's package_facts/apt modules work during the
- # hardening step below; apt lists are kept so the role can install kmod
-      python3-apt
+ # hardening step below; python3-venv isolates Ansible's build-time-only
+ # dependencies from the runtime Python installation
+      python3-apt \
+      python3-venv
 
 COPY --from=rga /opt/rga/ /usr/local/bin/
 
@@ -76,26 +85,31 @@ COPY --from=rga /opt/rga/ /usr/local/bin/
 # Ansible again inside the same layer so no build tooling remains in the
 # final image.
 COPY deploy/ansible/ /tmp/ansible/
-RUN pip install --no-cache-dir --upgrade pip setuptools \
+RUN pip install --no-cache-dir --upgrade \
+      "pip==${PIP_VERSION}" "setuptools==${SETUPTOOLS_VERSION}" \
  # ensurepip's bundled wheels are only needed to bootstrap pip and would
  # otherwise be flagged by vulnerability scanners
- && rm -rf /usr/local/lib/python3.13/ensurepip \
- && pip install --no-cache-dir ansible-core \
- && ansible-galaxy collection install -r /tmp/ansible/requirements.yml \
+ && rm -rf "/usr/local/lib/python${PYTHON_VERSION}/ensurepip" \
+ # Ansible runs against the Debian system Python so its python3-apt bindings
+ # work even when the runtime Python is a newer upstream release. Keeping
+ # Ansible in a virtualenv also means its dependencies never enter the final
+ # runtime site-packages.
+ && /usr/bin/python3 -m venv --system-site-packages /tmp/ansible-venv \
+ && /tmp/ansible-venv/bin/pip install --no-cache-dir --upgrade "pip==${PIP_VERSION}" \
+ && /tmp/ansible-venv/bin/pip install --no-cache-dir "ansible-core==${ANSIBLE_CORE_VERSION}" \
+ && /tmp/ansible-venv/bin/ansible-galaxy collection install -r /tmp/ansible/requirements.yml \
  # The os_hardening role unconditionally remounts /proc with hidepid=; that
  # is impossible during docker build (no CAP_SYS_ADMIN) and pointless in an
  # image anyway. Guard it behind the hidepid_option variable.
  && sed -i '/state: mounted/a\  when: hidepid_option | int > 0' \
       /root/.ansible/collections/ansible_collections/devsec/hardening/roles/os_hardening/tasks/minimize_access.yml \
  && ANSIBLE_CONFIG=/tmp/ansible/ansible.cfg \
-      PYTHONPATH=/usr/lib/python3/dist-packages \
-      ansible-playbook /tmp/ansible/harden.yml \
- && pip uninstall -y ansible-core \
- # python3-apt (and the system python it pulls in) was only needed for the
- # hardening run - remove it to shrink the runtime attack surface
- && apt-get purge -y python3-apt \
+      /tmp/ansible-venv/bin/ansible-playbook /tmp/ansible/harden.yml \
+ # python3-apt, python3-venv (and the system python they pull in) were only
+ # needed for the hardening run - remove them to shrink the runtime attack surface
+ && apt-get purge -y python3-apt python3-venv kmod \
  && apt-get autoremove -y --purge \
- && rm -rf /root/.ansible /tmp/ansible /tmp/* /var/lib/apt/lists/*
+ && rm -rf /root/.ansible /tmp/ansible-venv /tmp/ansible /tmp/* /var/lib/apt/lists/*
 
 # Install the plugin (plus test extras omitted - runtime only)
 WORKDIR /src

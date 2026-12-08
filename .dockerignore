@@ -8,3 +8,6 @@ tests
 *.pyc
 Dockerfile
 .dockerignore
+compose.yaml
+data
+.env

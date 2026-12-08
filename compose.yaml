@@ -1,0 +1,22 @@
+services:
+  datasette-ripgrep:
+    build: .
+    image: datasette-ripgrep:latest
+    ports:
+      - "${DATASETTE_RIPGREP_BIND:-127.0.0.1}:${DATASETTE_RIPGREP_PORT:-8001}:8001"
+    volumes:
+      # Defaults to an empty ./data directory. Set
+      # DATASETTE_RIPGREP_DATA=/path/to/files to search elsewhere.
+      - "${DATASETTE_RIPGREP_DATA:-./data}:/data:ro"
+      # Set DATASETTE_RIPGREP_CONFIG=/path/to/datasette.yaml to override the
+      # packaged example configuration.
+      - "${DATASETTE_RIPGREP_CONFIG:-./deploy/datasette.yaml}:/config/datasette.yaml:ro"
+    read_only: true
+    tmpfs:
+      - /tmp:exec
+      - /home/datasette/.cache:rw,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
